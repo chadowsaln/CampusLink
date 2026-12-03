@@ -1,0 +1,23 @@
+name: campuslink_design_system
+description: CampusLink design system — Dark Navy + Purple/Blue theme, responsive navigation, RTL/LTR-ready widgets.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  campuslink_core:
+    path: ../core
+  meta: ^1.16.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_localizations:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter

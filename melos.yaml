@@ -1,0 +1,44 @@
+# Legacy Melos file (Melos 6/7).
+#
+# Melos 8 (used by this repository) reads its configuration from the `melos:`
+# section of the root `pubspec.yaml` and ignores this file. It is kept so that
+# contributors running an older Melos locally still get the same scripts;
+# keep both files in sync when changing scripts or the package list.
+name: campuslink
+repository: https://github.com/campuslink/campuslink
+
+packages:
+  - packages/core
+  - packages/design_system
+  - packages/local_storage
+  - packages/academic
+  - apps/campuslink_app
+
+command:
+  version:
+    linkToCommits: false
+
+scripts:
+  analyze:
+    description: Analyze every package with the shared strict analyzer config.
+    run: dart run melos exec --concurrency=1 -- flutter analyze
+
+  test:
+    description: Run all unit and widget tests (packages that have a test/ dir).
+    run: dart run melos exec --concurrency=1 --dir-exists=test -- flutter test
+
+  format:
+    description: Format all Dart sources in place.
+    run: dart run melos exec --concurrency=1 --scope campuslink_core --scope campuslink_design_system --scope campuslink_local_storage -- dart format .
+
+  format:check:
+    description: Fail if any Dart source is not formatted.
+    run: dart run melos exec --concurrency=1 --scope campuslink_core --scope campuslink_design_system --scope campuslink_local_storage -- dart format --output=none --set-exit-if-changed .
+
+  generate:
+    description: Regenerate Drift database code for local_storage.
+    run: dart run melos exec --scope campuslink_local_storage -- dart run build_runner build
+
+  verify:
+    description: Format check + analyze + test across the workspace.
+    run: dart run melos run format:check && dart run melos run analyze && dart run melos run test

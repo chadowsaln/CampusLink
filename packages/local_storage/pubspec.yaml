@@ -1,0 +1,28 @@
+name: campuslink_local_storage
+description: CampusLink offline-first storage — Drift database, Outbox sync queue and field-level LWW conflict resolution.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  campuslink_core:
+    path: ../core
+  drift: ^2.35.4
+  drift_flutter: ^0.3.1
+  flutter_riverpod: ^2.6.1
+  meta: ^1.16.0
+  sqlite3: ^3.9.2
+  uuid: ^4.6.0
+
+dev_dependencies:
+  build_runner: ^2.17.1
+  drift_dev: ^2.35.3
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter

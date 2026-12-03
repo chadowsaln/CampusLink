@@ -1,0 +1,8 @@
+include: ../../analysis_options.yaml
+
+analyzer:
+  errors:
+    # Flutter 3.50 split `flutter/material.dart` into `material_ui`. The rest of
+    # the CampusLink monorepo (and Track 05) still targets `flutter/material.dart`,
+    # so keep the shared widget library until the whole workspace migrates.
+    deprecated_member_use: ignore

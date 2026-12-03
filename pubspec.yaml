@@ -1,0 +1,55 @@
+name: campuslink_workspace
+description: CampusLink v2.0 Dart/Flutter pub workspace root.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+# Dart Pub Workspaces (SDK >= 3.6). Every member must declare
+# `resolution: workspace` in its own pubspec.yaml.
+# Feature packages (academic, ai_tutor, resources, community) are added to this
+# list by their owning tracks once they opt in to the workspace.
+workspace:
+  - packages/core
+  - packages/design_system
+  - packages/local_storage
+  - packages/academic
+  - packages/resources
+  - packages/community
+  - apps/campuslink_app
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  melos: ^8.10.2
+
+# Melos 8 reads its configuration from this `melos:` section (melos.yaml is no
+# longer consulted). `melos.yaml` is kept in sync for contributors running
+# Melos 6/7 locally.
+melos:
+  scripts:
+    analyze:
+      description: Analyze every package with the shared strict analyzer config.
+      run: dart run melos exec --concurrency=1 -- flutter analyze
+
+    test:
+      description: Run all unit and widget tests (packages that have a test/ dir).
+      run: dart run melos exec --concurrency=1 --dir-exists=test -- flutter test
+
+    format:
+      description: Format all Dart sources in place.
+      run: dart run melos exec --concurrency=1 --scope campuslink_core --scope campuslink_design_system --scope campuslink_local_storage -- dart format .
+
+    format:check:
+      description: Fail if any Dart source is not formatted.
+      run: dart run melos exec --concurrency=1 --scope campuslink_core --scope campuslink_design_system --scope campuslink_local_storage -- dart format --output=none --set-exit-if-changed .
+
+    generate:
+      description: Regenerate Drift database code for local_storage.
+      run: dart run melos exec --scope campuslink_local_storage -- dart run build_runner build
+
+    verify:
+      description: Format check + analyze + test across the workspace.
+      run: dart run melos run format:check && dart run melos run analyze && dart run melos run test
+

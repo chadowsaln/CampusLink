@@ -1,0 +1,23 @@
+name: campuslink_core
+description: CampusLink core primitives — environment, Result/failures, FastAPI client, connectivity and sync status.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  connectivity_plus: ^7.3.2
+  flutter_riverpod: ^2.6.1
+  http: ^1.6.0
+  meta: ^1.16.0
+  uuid: ^4.6.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter

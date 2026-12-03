@@ -194,7 +194,7 @@ class _DocumentSelector extends ConsumerWidget {
     final docsAsync = ref.watch(documentsListProvider);
 
     return docsAsync.when(
-      loading: () => const CampusLoadingSkeleton(itemCount: 1, itemHeight: 56),
+      loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, __) => const SizedBox.shrink(),
       data: (docs) {
         final readyDocs =

@@ -46,13 +46,10 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
           const SizedBox(height: 10),
           decksAsync.when(
             loading: () =>
-                const CampusLoadingSkeleton(itemCount: 2, itemHeight: 72),
+                const Center(child: CircularProgressIndicator()),
             error: (_, __) => const SizedBox.shrink(),
             data: (decks) => decks.isEmpty
-                ? const CampusEmptyState(
-                    icon: Icons.style_rounded,
-                    message: 'لا توجد بطاقات محفوظة بعد',
-                  )
+                ? const CampusEmptyState(icon: Icons.style_rounded, title: 'لا توجد بطاقات محفوظة بعد')
                 : Column(
                     children: decks
                         .map((d) => _DeckTile(

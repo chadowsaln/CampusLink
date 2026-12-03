@@ -54,15 +54,11 @@ class DocumentManagerScreen extends ConsumerWidget {
           // Documents list
           Expanded(
             child: documentsAsync.when(
-              loading: () => const CampusLoadingSkeleton(
-                  itemCount: 4, itemHeight: 80),
+              loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) =>
-                  CampusEmptyState(icon: Icons.error_outline, message: e.toString()),
+                  CampusEmptyState(icon: Icons.error_outline, title: e.toString()),
               data: (docs) => docs.isEmpty
-                  ? const CampusEmptyState(
-                      icon: Icons.upload_file_rounded,
-                      message: 'لم ترفع أي ملفات بعد.\nارفع محاضراتك لتبدأ المذاكرة!',
-                    )
+                  ? const CampusEmptyState(icon: Icons.upload_file_rounded, title: 'لم ترفع أي ملفات بعد.\nارفع محاضراتك لتبدأ المذاكرة!')
                   : ListView.separated(
                       padding: const EdgeInsets.all(16),
                       itemCount: docs.length,

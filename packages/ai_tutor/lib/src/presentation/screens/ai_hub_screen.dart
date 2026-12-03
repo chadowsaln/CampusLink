@@ -61,16 +61,10 @@ class AiHubScreen extends ConsumerWidget {
 
           recentAsync.when(
             loading: () =>
-                const CampusLoadingSkeleton(itemCount: 3, itemHeight: 72),
-            error: (_, __) => const CampusEmptyState(
-              icon: Icons.history_rounded,
-              message: 'لا توجد جلسات سابقة',
-            ),
+                const Center(child: CircularProgressIndicator()),
+            error: (_, __) => const CampusEmptyState(icon: Icons.history_rounded, title: 'لا توجد جلسات سابقة'),
             data: (sessions) => sessions.isEmpty
-                ? const CampusEmptyState(
-                    icon: Icons.history_rounded,
-                    message: 'لا توجد جلسات سابقة',
-                  )
+                ? const CampusEmptyState(icon: Icons.history_rounded, title: 'لا توجد جلسات سابقة')
                 : _RecentSessionsList(sessions: sessions),
           ),
         ],

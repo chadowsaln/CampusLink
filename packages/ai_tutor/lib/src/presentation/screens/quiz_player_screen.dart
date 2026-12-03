@@ -53,7 +53,7 @@ class _QuizSetupViewState extends ConsumerState<_QuizSetupView> {
       children: [
         // Document picker
         docsAsync.when(
-          loading: () => const CampusLoadingSkeleton(itemCount: 1, itemHeight: 56),
+          loading: () => const Center(child: CircularProgressIndicator()),
           error: (_, __) => const SizedBox.shrink(),
           data: (docs) {
             final ready = docs

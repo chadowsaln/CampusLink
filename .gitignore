@@ -1,0 +1,26 @@
+# Dart/Flutter
+.dart_tool/
+build/
+.packages
+.pub-cache/
+.pub/
+*.iml
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Freebuff
+.freebuff/
+
+# Android/iOS generated
+android/.gradle/
+ios/Pods/
+macos/Pods/

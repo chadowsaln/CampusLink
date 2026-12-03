@@ -1,0 +1,33 @@
+name: campuslink_community
+description: CampusLink Study Groups, Realtime Chat (with Drift offline message archive), Campus Community feed (with offline post drafts), events, announcements, and moderation queue.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  campuslink_core:
+    path: ../core
+  campuslink_design_system:
+    path: ../design_system
+  campuslink_local_storage:
+    path: ../local_storage
+  drift: ^2.35.4
+  flutter_riverpod: ^2.6.1
+  go_router: ^18.1.5
+  http: ^1.6.0
+  intl: ^0.20.3
+  meta: ^1.16.0
+  uuid: ^4.6.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_localizations:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter

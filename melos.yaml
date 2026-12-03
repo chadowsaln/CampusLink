@@ -8,9 +8,8 @@ name: campuslink
 repository: https://github.com/campuslink/campuslink
 
 packages:
-  - packages/core
-  - packages/design_system
-  - packages/local_storage
+  - packages/*
+  - apps/*
   - packages/academic
   - apps/campuslink_app
 

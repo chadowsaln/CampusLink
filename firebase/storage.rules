@@ -1,0 +1,131 @@
+rules_version = '2';
+
+// ============================================================================
+// CampusLink v2.0 — Firebase Cloud Storage Security Rules (4 Namespaces)
+// Mirrors the 4 logical buckets: avatars, ai-documents, resources, community-media
+// ============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function myRole() {
+      return !isSignedIn() ? '' : (
+        ('role' in request.auth.token && request.auth.token.role is string)
+          ? request.auth.token.role
+          : (
+            firestore.exists(/databases/(default)/documents/profiles/$(uid()))
+              ? firestore.get(/databases/(default)/documents/profiles/$(uid())).data.role
+              : 'student'
+          )
+      );
+    }
+
+    function myUniversityId() {
+      return !isSignedIn() ? null : (
+        ('university_id' in request.auth.token && request.auth.token.university_id is string)
+          ? request.auth.token.university_id
+          : (
+            firestore.exists(/databases/(default)/documents/profiles/$(uid()))
+              ? firestore.get(/databases/(default)/documents/profiles/$(uid())).data.university_id
+              : null
+          )
+      );
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && myRole() == 'super_admin';
+    }
+
+    function isUniversityModOrAdmin(uniId) {
+      return isSuperAdmin()
+        || (isSignedIn() && myUniversityId() == uniId && myRole() in ['moderator', 'university_admin']);
+    }
+
+    // 1. avatars/{userId}/{fileName} — Public read, owner-only write (max 2 MB, images)
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn()
+        && uid() == userId
+        && (
+          request.resource == null
+          || (
+            request.resource.size <= 2 * 1024 * 1024
+            && request.resource.contentType.matches('image/(jpeg|png|webp)')
+          )
+        );
+    }
+
+    // 2. ai-documents/{userId}/{documentId}/{fileName} — Strictly private owner PDFs (max 150 MB)
+    match /ai-documents/{userId}/{documentId}/{fileName} {
+      allow read: if isSignedIn() && uid() == userId;
+      allow write: if isSignedIn()
+        && uid() == userId
+        && (
+          request.resource == null
+          || (
+            request.resource.size <= 150 * 1024 * 1024
+            && request.resource.contentType == 'application/pdf'
+          )
+        );
+    }
+
+    // 3. resources/{universityId}/{uploaderId}/{resourceId}/{fileName} — University-isolated study materials (max 50 MB)
+    match /resources/{universityId}/{uploaderId}/{resourceId}/{fileName} {
+      allow read: if isSignedIn()
+        && (myUniversityId() == universityId || isSuperAdmin());
+
+      allow create, update: if isSignedIn()
+        && myUniversityId() == universityId
+        && uid() == uploaderId
+        && request.resource != null
+        && request.resource.size <= 50 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          || request.resource.contentType.matches('image/(jpeg|png|webp)')
+        );
+
+      allow delete: if isSignedIn()
+        && (
+          (myUniversityId() == universityId && uid() == uploaderId)
+          || isUniversityModOrAdmin(universityId)
+        );
+    }
+
+    // 4. community-media/{universityId}/{userId}/{fileName} — University-isolated media (max 15 MB)
+    match /community-media/{universityId}/{userId}/{fileName} {
+      allow read: if isSignedIn()
+        && (myUniversityId() == universityId || isSuperAdmin());
+
+      allow create, update: if isSignedIn()
+        && myUniversityId() == universityId
+        && uid() == userId
+        && request.resource != null
+        && request.resource.size <= 15 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
+        );
+
+      allow delete: if isSignedIn()
+        && (
+          (myUniversityId() == universityId && uid() == userId)
+          || isUniversityModOrAdmin(universityId)
+        );
+    }
+
+    // Explicit default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

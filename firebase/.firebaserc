@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "campuslink-dev",
+    "staging": "campuslink-staging",
+    "production": "campuslink-prod"
+  }
+}

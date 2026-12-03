@@ -1,0 +1,729 @@
+rules_version = '2';
+
+// ============================================================================
+// CampusLink v2.0 — Cloud Firestore Security Rules (All 31 Collections)
+// Multi-Tenant Isolation (university_id) + Offline-First Anti-Spoofing +
+// Privileged Column Protection + Zero-Recursion O(1) Membership Checks
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Global Identity, Tenant & Role Helpers
+    // ------------------------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && uid() == ownerId;
+    }
+
+    function hasProfile() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/profiles/$(uid()));
+    }
+
+    function myProfile() {
+      return get(/databases/$(database)/documents/profiles/$(uid())).data;
+    }
+
+    // Prefer Firebase Auth custom claims when present; fall back to profiles/{uid}
+    function myRole() {
+      return !isSignedIn() ? '' : (
+        ('role' in request.auth.token && request.auth.token.role is string)
+          ? request.auth.token.role
+          : (hasProfile() && myProfile().is_deleted != true ? myProfile().role : 'student')
+      );
+    }
+
+    function myUniversityId() {
+      return !isSignedIn() ? null : (
+        ('university_id' in request.auth.token && request.auth.token.university_id is string)
+          ? request.auth.token.university_id
+          : (hasProfile() && myProfile().is_deleted != true ? myProfile().university_id : null)
+      );
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && myRole() == 'super_admin';
+    }
+
+    function isUniversityAdmin(uniId) {
+      return isSuperAdmin()
+        || (isSignedIn() && uniId != null && myRole() == 'university_admin' && myUniversityId() == uniId);
+    }
+
+    function isUniversityModeratorOrAdmin(uniId) {
+      return isSuperAdmin()
+        || (
+          isSignedIn()
+          && uniId != null
+          && myRole() in ['moderator', 'university_admin']
+          && myUniversityId() == uniId
+        );
+    }
+
+    function inSameUniversity(uniId) {
+      return isSignedIn() && uniId != null && myUniversityId() == uniId;
+    }
+
+    // Enforce FieldValue.serverTimestamp() on syncable collections so clients
+    // can never spoof Delta Sync watermarks (server_updated_at).
+    function hasValidServerTimestamp() {
+      return request.resource.data.server_updated_at == request.time;
+    }
+
+    // ------------------------------------------------------------------------
+    // O(1) Membership & Domain Access Helpers (Deterministic Composite IDs)
+    // ------------------------------------------------------------------------
+
+    function isGroupMember(groupId) {
+      return isSignedIn()
+        && groupId != null
+        && exists(/databases/$(database)/documents/group_members/$(groupId + '_' + uid()));
+    }
+
+    function groupMemberData(groupId) {
+      return get(/databases/$(database)/documents/group_members/$(groupId + '_' + uid())).data;
+    }
+
+    function isGroupAdmin(groupId) {
+      return isGroupMember(groupId) && groupMemberData(groupId).role == 'admin';
+    }
+
+    function isGroupAdminOrMod(groupId) {
+      return isGroupMember(groupId)
+        && groupMemberData(groupId).role in ['admin', 'moderator'];
+    }
+
+    function isNotMutedInGroup(groupId) {
+      return isGroupMember(groupId)
+        && (
+          !('muted_until' in groupMemberData(groupId))
+          || groupMemberData(groupId).muted_until == null
+          || groupMemberData(groupId).muted_until <= request.time
+        );
+    }
+
+    function isEnrolledInCourse(courseId) {
+      return isSignedIn()
+        && courseId != null
+        && exists(/databases/$(database)/documents/enrollments/$(uid() + '_' + courseId))
+        && get(/databases/$(database)/documents/enrollments/$(uid() + '_' + courseId)).data.is_deleted != true;
+    }
+
+    function isConversationParticipant(convId) {
+      return isSignedIn()
+        && convId != null
+        && exists(/databases/$(database)/documents/conversation_participants/$(convId + '_' + uid()));
+    }
+
+    function canAccessAiDocument(docId) {
+      let docPath = /databases/$(database)/documents/ai_documents/$(docId);
+      return isSignedIn()
+        && docId != null
+        && exists(docPath)
+        && get(docPath).data.is_deleted != true
+        && (
+          get(docPath).data.user_id == uid()
+          || (
+            get(docPath).data.visibility == 'group'
+            && get(docPath).data.study_group_id != null
+            && isGroupMember(get(docPath).data.study_group_id)
+          )
+          || (
+            get(docPath).data.visibility == 'course'
+            && get(docPath).data.course_id != null
+            && isEnrolledInCourse(get(docPath).data.course_id)
+          )
+        );
+    }
+
+    function canAccessResource(resId) {
+      let resPath = /databases/$(database)/documents/resources/$(resId);
+      return isSignedIn()
+        && resId != null
+        && exists(resPath)
+        && get(resPath).data.is_deleted != true
+        && (
+          isSuperAdmin()
+          || (
+            inSameUniversity(get(resPath).data.university_id)
+            && (
+              get(resPath).data.moderation_status == 'approved'
+              || get(resPath).data.uploader_id == uid()
+              || isUniversityModeratorOrAdmin(get(resPath).data.university_id)
+            )
+          )
+        );
+    }
+
+    function canAccessPost(postId) {
+      let postPath = /databases/$(database)/documents/posts/$(postId);
+      return isSignedIn()
+        && postId != null
+        && exists(postPath)
+        && get(postPath).data.is_deleted != true
+        && (
+          isSuperAdmin()
+          || (
+            inSameUniversity(get(postPath).data.university_id)
+            && (
+              get(postPath).data.moderation_status == 'approved'
+              || get(postPath).data.author_id == uid()
+              || isUniversityModeratorOrAdmin(get(postPath).data.university_id)
+            )
+          )
+        );
+    }
+
+    function canAccessComment(commentId) {
+      let commentPath = /databases/$(database)/documents/comments/$(commentId);
+      return isSignedIn()
+        && commentId != null
+        && exists(commentPath)
+        && get(commentPath).data.is_deleted != true
+        && canAccessPost(get(commentPath).data.post_id);
+    }
+
+    // ========================================================================
+    // GROUP 1: Identity & Multi-Tenancy (Tables 1 - 3)
+    // ========================================================================
+
+    // 1. universities (Public active list for onboarding; managed by super_admin)
+    match /universities/{universityId} {
+      allow read: if resource.data.is_active == true || isSuperAdmin();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // 2. faculties (Public for active universities; managed by uni_admin / super_admin)
+    match /faculties/{facultyId} {
+      allow read: if (
+        exists(/databases/$(database)/documents/universities/$(resource.data.university_id))
+        && get(/databases/$(database)/documents/universities/$(resource.data.university_id)).data.is_active == true
+      ) || isSuperAdmin();
+      allow create, update: if isUniversityAdmin(request.resource.data.university_id);
+      allow delete: if isUniversityAdmin(resource.data.university_id);
+    }
+
+    // 3. profiles (Doc ID == Firebase Auth UID; privileged columns strictly guarded)
+    match /profiles/{profileId} {
+      allow read: if isOwner(profileId)
+        || (
+          isSignedIn()
+          && resource.data.is_deleted != true
+          && inSameUniversity(resource.data.university_id)
+        )
+        || isSuperAdmin();
+
+      allow create: if isOwner(profileId)
+        && request.resource.data.id == profileId
+        && request.resource.data.role == 'student'
+        && request.resource.data.plan_tier == 'free'
+        && request.resource.data.is_university_verified == false
+        && request.resource.data.verification_method == 'none'
+        && hasValidServerTimestamp();
+
+      allow update: if isSuperAdmin()
+        || (
+          isOwner(profileId)
+          && request.resource.data.id == resource.data.id
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role',
+            'plan_tier',
+            'is_university_verified',
+            'verification_method'
+          ])
+          && hasValidServerTimestamp()
+        );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // ========================================================================
+    // GROUP 2: Academic Core (Tables 4 - 6)
+    // ========================================================================
+
+    // 4. courses
+    match /courses/{courseId} {
+      allow read: if inSameUniversity(resource.data.university_id)
+        || isOwner(resource.data.created_by)
+        || isSuperAdmin();
+
+      allow create: if hasValidServerTimestamp()
+        && (
+          (inSameUniversity(request.resource.data.university_id) && isOwner(request.resource.data.created_by))
+          || isUniversityAdmin(request.resource.data.university_id)
+        );
+
+      allow update: if hasValidServerTimestamp()
+        && (
+          (isOwner(resource.data.created_by) && inSameUniversity(request.resource.data.university_id))
+          || isUniversityAdmin(resource.data.university_id)
+        );
+
+      allow delete: if isUniversityAdmin(resource.data.university_id);
+    }
+
+    // 5. enrollments (Doc ID == "{user_id}_{course_id}", strictly private to owner)
+    match /enrollments/{enrollmentId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && enrollmentId == request.resource.data.user_id + '_' + request.resource.data.course_id
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 6. schedules (Strictly private to student owner)
+    match /schedules/{scheduleId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && request.resource.data.day_of_week >= 0
+        && request.resource.data.day_of_week <= 6
+        && hasValidServerTimestamp();
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // ========================================================================
+    // GROUP 3: Tasks & Offline Sync (Tables 7 - 10)
+    // ========================================================================
+
+    // 7. assignments (Strictly private to student owner)
+    match /assignments/{assignmentId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 8. exams (Strictly private to student owner)
+    match /exams/{examId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 9. task_status (Doc ID == "{user_id}_{task_kind}_{task_id}")
+    match /task_status/{statusId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && statusId == request.resource.data.user_id + '_' + request.resource.data.task_kind + '_' + request.resource.data.task_id
+        && request.resource.data.progress_percent >= 0
+        && request.resource.data.progress_percent <= 100
+        && hasValidServerTimestamp();
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.progress_percent >= 0
+        && request.resource.data.progress_percent <= 100
+        && hasValidServerTimestamp();
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 10. sync_idempotency_keys (Doc ID == idempotency_key; immutable)
+    match /sync_idempotency_keys/{idempotencyKey} {
+      allow read: if isOwner(resource.data.user_id);
+      allow create: if isOwner(request.resource.data.user_id)
+        && request.resource.data.idempotency_key == idempotencyKey;
+      allow update, delete: if false;
+    }
+
+    // ========================================================================
+    // GROUP 4: AI & RAG with Firestore Vector Search 1536 (Tables 11 - 14)
+    // ========================================================================
+
+    // 11. ai_documents
+    match /ai_documents/{documentId} {
+      allow read: if isOwner(resource.data.user_id)
+        || canAccessAiDocument(documentId)
+        || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && request.resource.data.status == 'pending'
+        && (request.resource.data.university_id == null || inSameUniversity(request.resource.data.university_id))
+        && (request.resource.data.study_group_id == null || isGroupMember(request.resource.data.study_group_id));
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'page_count', 'error_message']);
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 12. ai_document_chunks (Read gated by document access; writes strictly Admin SDK / Worker)
+    match /ai_document_chunks/{chunkId} {
+      allow read: if canAccessAiDocument(resource.data.document_id) || isSuperAdmin();
+      allow write: if false;
+    }
+
+    // 13. ai_sessions (Strictly private to student owner)
+    match /ai_sessions/{sessionId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+      allow create: if isOwner(request.resource.data.user_id)
+        && (request.resource.data.document_id == null || canAccessAiDocument(request.resource.data.document_id));
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.user_id == resource.data.user_id;
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 14. ai_messages (Strictly private to session owner)
+    match /ai_messages/{messageId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+      allow create: if isOwner(request.resource.data.user_id)
+        && exists(/databases/$(database)/documents/ai_sessions/$(request.resource.data.session_id))
+        && get(/databases/$(database)/documents/ai_sessions/$(request.resource.data.session_id)).data.user_id == uid();
+      allow update: if false;
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // ========================================================================
+    // GROUP 5: Resource Hub (Tables 15 - 17)
+    // ========================================================================
+
+    // 15. resource_categories
+    match /resource_categories/{categoryId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // 16. resources
+    match /resources/{resourceId} {
+      allow read: if isSuperAdmin()
+        || (
+          inSameUniversity(resource.data.university_id)
+          && resource.data.is_deleted != true
+          && (
+            resource.data.moderation_status == 'approved'
+            || isOwner(resource.data.uploader_id)
+            || isUniversityModeratorOrAdmin(resource.data.university_id)
+          )
+        );
+
+      allow create: if isOwner(request.resource.data.uploader_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && hasValidServerTimestamp();
+
+      allow update: if hasValidServerTimestamp()
+        && (
+          (isOwner(resource.data.uploader_id) && inSameUniversity(request.resource.data.university_id))
+          || isUniversityModeratorOrAdmin(resource.data.university_id)
+        );
+
+      allow delete: if isOwner(resource.data.uploader_id)
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+    }
+
+    // 17. resource_ratings (Doc ID == "{resource_id}_{user_id}")
+    match /resource_ratings/{ratingId} {
+      allow read: if canAccessResource(resource.data.resource_id);
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && ratingId == request.resource.data.resource_id + '_' + request.resource.data.user_id
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && canAccessResource(request.resource.data.resource_id);
+
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && canAccessResource(resource.data.resource_id);
+
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // ========================================================================
+    // GROUP 6: Study Groups & Realtime Chat (Tables 18 - 22)
+    // ========================================================================
+
+    // 18. study_groups
+    match /study_groups/{groupId} {
+      allow read: if isSuperAdmin()
+        || (
+          resource.data.is_deleted != true
+          && inSameUniversity(resource.data.university_id)
+          && (
+            resource.data.is_private != true
+            || isOwner(resource.data.created_by)
+            || isGroupMember(groupId)
+            || isUniversityModeratorOrAdmin(resource.data.university_id)
+          )
+        );
+
+      allow create: if isOwner(request.resource.data.created_by)
+        && inSameUniversity(request.resource.data.university_id);
+
+      allow update: if isGroupAdminOrMod(groupId)
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+
+      allow delete: if isGroupAdmin(groupId)
+        || isUniversityAdmin(resource.data.university_id);
+    }
+
+    // 19. group_members (Doc ID == "{group_id}_{user_id}")
+    match /group_members/{memberId} {
+      allow read: if isOwner(resource.data.user_id)
+        || isGroupMember(resource.data.group_id)
+        || (
+          exists(/databases/$(database)/documents/study_groups/$(resource.data.group_id))
+          && isUniversityModeratorOrAdmin(
+            get(/databases/$(database)/documents/study_groups/$(resource.data.group_id)).data.university_id
+          )
+        );
+
+      allow create: if memberId == request.resource.data.group_id + '_' + request.resource.data.user_id
+        && exists(/databases/$(database)/documents/study_groups/$(request.resource.data.group_id))
+        && (
+          (
+            isOwner(request.resource.data.user_id)
+            && request.resource.data.role == 'member'
+            && get(/databases/$(database)/documents/study_groups/$(request.resource.data.group_id)).data.is_private != true
+            && inSameUniversity(get(/databases/$(database)/documents/study_groups/$(request.resource.data.group_id)).data.university_id)
+          )
+          || isGroupAdminOrMod(request.resource.data.group_id)
+        );
+
+      allow update: if isGroupAdmin(resource.data.group_id)
+        || (isGroupAdminOrMod(resource.data.group_id) && request.resource.data.role == 'member');
+
+      allow delete: if isOwner(resource.data.user_id)
+        || isGroupAdminOrMod(resource.data.group_id);
+    }
+
+    // 20. conversations
+    match /conversations/{conversationId} {
+      allow read: if isConversationParticipant(conversationId) || isSuperAdmin();
+      allow create: if request.resource.data.conversation_type == 'direct'
+        && inSameUniversity(request.resource.data.university_id);
+      allow update: if isConversationParticipant(conversationId);
+      allow delete: if false;
+    }
+
+    // 21. conversation_participants (Doc ID == "{conversation_id}_{user_id}")
+    match /conversation_participants/{participantId} {
+      allow read: if isOwner(resource.data.user_id)
+        || isConversationParticipant(resource.data.conversation_id)
+        || isSuperAdmin();
+
+      allow create: if participantId == request.resource.data.conversation_id + '_' + request.resource.data.user_id
+        && exists(/databases/$(database)/documents/conversations/$(request.resource.data.conversation_id))
+        && inSameUniversity(get(/databases/$(database)/documents/conversations/$(request.resource.data.conversation_id)).data.university_id)
+        && (isOwner(request.resource.data.user_id) || isConversationParticipant(request.resource.data.conversation_id));
+
+      allow update: if isOwner(resource.data.user_id);
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // 22. messages
+    match /messages/{messageId} {
+      allow read: if isConversationParticipant(resource.data.conversation_id) || isSuperAdmin();
+
+      allow create: if isOwner(request.resource.data.sender_id)
+        && isConversationParticipant(request.resource.data.conversation_id)
+        && (
+          get(/databases/$(database)/documents/conversations/$(request.resource.data.conversation_id)).data.study_group_id == null
+          || isNotMutedInGroup(
+            get(/databases/$(database)/documents/conversations/$(request.resource.data.conversation_id)).data.study_group_id
+          )
+        );
+
+      allow update, delete: if isOwner(resource.data.sender_id)
+        || (
+          exists(/databases/$(database)/documents/conversations/$(resource.data.conversation_id))
+          && (
+            isUniversityModeratorOrAdmin(
+              get(/databases/$(database)/documents/conversations/$(resource.data.conversation_id)).data.university_id
+            )
+            || (
+              get(/databases/$(database)/documents/conversations/$(resource.data.conversation_id)).data.study_group_id != null
+              && isGroupAdminOrMod(
+                get(/databases/$(database)/documents/conversations/$(resource.data.conversation_id)).data.study_group_id
+              )
+            )
+          )
+        );
+    }
+
+    // ========================================================================
+    // GROUP 7: Campus Community / Social (Tables 23 - 27)
+    // ========================================================================
+
+    // 23. posts
+    match /posts/{postId} {
+      allow read: if isSuperAdmin()
+        || (
+          inSameUniversity(resource.data.university_id)
+          && resource.data.is_deleted != true
+          && (
+            resource.data.moderation_status == 'approved'
+            || isOwner(resource.data.author_id)
+            || isUniversityModeratorOrAdmin(resource.data.university_id)
+          )
+        );
+
+      allow create: if isOwner(request.resource.data.author_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && (request.resource.data.is_pinned != true || isUniversityModeratorOrAdmin(request.resource.data.university_id))
+        && hasValidServerTimestamp();
+
+      allow update: if hasValidServerTimestamp()
+        && (
+          (
+            isOwner(resource.data.author_id)
+            && inSameUniversity(request.resource.data.university_id)
+            && (request.resource.data.is_pinned != true || isUniversityModeratorOrAdmin(request.resource.data.university_id))
+          )
+          || isUniversityModeratorOrAdmin(resource.data.university_id)
+        );
+
+      allow delete: if isOwner(resource.data.author_id)
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+    }
+
+    // 24. comments
+    match /comments/{commentId} {
+      allow read: if canAccessPost(resource.data.post_id);
+      allow create: if isOwner(request.resource.data.author_id)
+        && canAccessPost(request.resource.data.post_id);
+      allow update, delete: if isOwner(resource.data.author_id)
+        || (
+          exists(/databases/$(database)/documents/posts/$(resource.data.post_id))
+          && isUniversityModeratorOrAdmin(
+            get(/databases/$(database)/documents/posts/$(resource.data.post_id)).data.university_id
+          )
+        );
+    }
+
+    // 25. reactions (Doc ID == "{user_id}_{target_type}_{target_id}")
+    match /reactions/{reactionId} {
+      allow read: if (resource.data.target_type == 'post' && canAccessPost(resource.data.target_id))
+        || (resource.data.target_type == 'comment' && canAccessComment(resource.data.target_id));
+
+      allow create: if isOwner(request.resource.data.user_id)
+        && reactionId == request.resource.data.user_id + '_' + request.resource.data.target_type + '_' + request.resource.data.target_id
+        && (
+          (request.resource.data.target_type == 'post' && canAccessPost(request.resource.data.target_id))
+          || (request.resource.data.target_type == 'comment' && canAccessComment(request.resource.data.target_id))
+        );
+
+      allow update, delete: if isOwner(resource.data.user_id);
+    }
+
+    // 26. events
+    match /events/{eventId} {
+      allow read: if isSuperAdmin()
+        || (resource.data.is_deleted != true && inSameUniversity(resource.data.university_id));
+
+      allow create: if isOwner(request.resource.data.created_by)
+        && inSameUniversity(request.resource.data.university_id)
+        && (request.resource.data.is_official != true || isUniversityModeratorOrAdmin(request.resource.data.university_id));
+
+      allow update: if (
+          isOwner(resource.data.created_by)
+          && inSameUniversity(request.resource.data.university_id)
+          && (request.resource.data.is_official != true || isUniversityModeratorOrAdmin(request.resource.data.university_id))
+        )
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+
+      allow delete: if isOwner(resource.data.created_by)
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+    }
+
+    // 27. announcements (Official campus notices — moderators & admins only)
+    match /announcements/{announcementId} {
+      allow read: if isSuperAdmin()
+        || (resource.data.is_deleted != true && inSameUniversity(resource.data.university_id));
+
+      allow create: if isOwner(request.resource.data.author_id)
+        && isUniversityModeratorOrAdmin(request.resource.data.university_id);
+
+      allow update, delete: if isUniversityModeratorOrAdmin(resource.data.university_id);
+    }
+
+    // ========================================================================
+    // GROUP 8: System, Quotas & Governance (Tables 28 - 31)
+    // ========================================================================
+
+    // 28. notifications (Read/delete own; mark-read only; creates strictly Admin SDK)
+    match /notifications/{notificationId} {
+      allow read, delete: if isOwner(resource.data.user_id);
+      allow update: if isOwner(resource.data.user_id)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read', 'read_at']);
+      allow create: if false;
+    }
+
+    // 29. reports
+    match /reports/{reportId} {
+      allow read: if isOwner(resource.data.reporter_id)
+        || isUniversityModeratorOrAdmin(resource.data.university_id);
+
+      allow create: if isOwner(request.resource.data.reporter_id)
+        && inSameUniversity(request.resource.data.university_id)
+        && request.resource.data.status == 'open'
+        && (!('resolved_by' in request.resource.data) || request.resource.data.resolved_by == null)
+        && (!('resolved_at' in request.resource.data) || request.resource.data.resolved_at == null);
+
+      allow update: if isUniversityModeratorOrAdmin(resource.data.university_id);
+      allow delete: if false;
+    }
+
+    // 30. audit_logs (Read-only for admins; strictly append-only via Admin SDK)
+    match /audit_logs/{logId} {
+      allow read: if isSuperAdmin()
+        || (resource.data.university_id != null && isUniversityAdmin(resource.data.university_id));
+      allow write: if false;
+    }
+
+    // 31. usage_quotas (Doc ID == "{user_id}_{YYYY-MM-DD}"; writes strictly Admin SDK transaction)
+    match /usage_quotas/{quotaId} {
+      allow read: if isOwner(resource.data.user_id) || isSuperAdmin();
+      allow write: if false;
+    }
+
+    // Explicit default deny for any unlisted collection
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
